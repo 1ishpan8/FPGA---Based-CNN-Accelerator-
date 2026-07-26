@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CNN Sliding Window Visualizer</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f8f9fa;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            color: #333;
+        }
+        h2 {
+            margin-bottom: 5px;
+        }
+        .description {
+            margin-bottom: 20px;
+            color: #666;
+        }
+        .main-container {
+            display: flex;
+            gap: 50px;
+            align-items: flex-start;
+        }
+        .grid-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .outputs-container {
+            display: flex;
+            gap: 20px;
+        }
+        /* Grid styling */
+        .grid {
+            display: grid;
+            background-color: #ddd;
+            border: 2px solid #444;
+            gap: 1px;
+            padding: 1px;
+        }
+        .input-grid {
+            grid-template-columns: repeat(28, 12px);
+            grid-template-rows: repeat(28, 12px);
+        }
+        .output-grid {
+            grid-template-columns: repeat(24, 12px);
+            grid-template-rows: repeat(24, 12px);
+        }
+        .cell {
+            background-color: white;
+            width: 12px;
+            height: 12px;
+        }
+        /* Highlighting colors */
+        .active-input {
+            background-color: #007bff; /* Blue for the 5x5 window */
+        }
+        .active-output-1 {
+            background-color: #28a745; /* Green for Channel 1 */
+        }
+        .active-output-2 {
+            background-color: #fd7e14; /* Orange for Channel 2 */
+        }
+        .active-output-3 {
+            background-color: #6f42c1; /* Purple for Channel 3 */
+        }
+        .computed {
+            background-color: #e9ecef; /* Gray out computed output pixels */
+        }
+        /* Controls */
+        .controls {
+            margin-top: 30px;
+            display: flex;
+            gap: 15px;
+            align-items: center;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            font-weight: bold;
+            color: white;
+            background-color: #343a40;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:hover {
+            background-color: #495057;
+        }
+        .status {
+            font-size: 16px;
+            font-weight: bold;
+            font-family: monospace;
+            background: #e9ecef;
+            padding: 10px;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+<body>
+
+    <h2>Convolutional Sliding Window Visualizer</h2>
+    <div class="description">28x28 Input &rarr; 5x5 Filter (Stride 1) &rarr; Three 24x24 Output Channels</div>
+
+    <div class="main-container">
+        <!-- Input Image Grid -->
+        <div class="grid-container">
+            <h3>Input Image (28x28x1)</h3>
+            <div id="inputGrid" class="grid input-grid"></div>
+        </div>
+
+        <!-- Output Feature Maps -->
+        <div class="grid-container">
+            <h3>Output Feature Maps (24x24x3)</h3>
+            <div class="outputs-container">
+                <div class="grid-container">
+                    <span style="font-size: 14px; margin-bottom: 5px;">Filter 1 (Ch 1)</span>
+                    <div id="outputGrid1" class="grid output-grid"></div>
+                </div>
+                <div class="grid-container">
+                    <span style="font-size: 14px; margin-bottom: 5px;">Filter 2 (Ch 2)</span>
+                    <div id="outputGrid2" class="grid output-grid"></div>
+                </div>
+                <div class="grid-container">
+                    <span style="font-size: 14px; margin-bottom: 5px;">Filter 3 (Ch 3)</span>
+                    <div id="outputGrid3" class="grid output-grid"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Animation Controls -->
+    <div class="controls">
+        <button id="playBtn" onclick="toggleAnimation()">Play</button>
+        <button onclick="resetAnimation()">Reset</button>
+        <div class="status" id="statusText">X: 0, Y: 0</div>
+    </div>
+
+    <script>
+        const inputSize = 28;
+        const outputSize = 24;
+        const filterSize = 5;
+
+        const inputGrid = document.getElementById('inputGrid');
+        const outputGrid1 = document.getElementById('outputGrid1');
+        const outputGrid2 = document.getElementById('outputGrid2');
+        const outputGrid3 = document.getElementById('outputGrid3');
+        const statusText = document.getElementById('statusText');
+        const playBtn = document.getElementById('playBtn');
+
+        let posX = 0;
+        let posY = 0;
+        let intervalId = null;
+        let isPlaying = false;
+
+        // Initialize Grids
+        function createGrid(container, size) {
+            container.innerHTML = '';
+            for (let i = 0; i < size * size; i++) {
+                let cell = document.createElement('div');
+                cell.className = 'cell';
+                container.appendChild(cell);
+            }
+        }
+
+        function init() {
+            createGrid(inputGrid, inputSize);
+            createGrid(outputGrid1, outputSize);
+            createGrid(outputGrid2, outputSize);
+            createGrid(outputGrid3, outputSize);
+            drawFrame();
+        }
+
+        // Draw the current state of the sliding window
+        function drawFrame() {
+            // Clear all input highlights
+            let inputCells = inputGrid.children;
+            for (let i = 0; i < inputCells.length; i++) {
+                inputCells[i].classList.remove('active-input');
+            }
+
+            // Highlight the 5x5 filter area on the input
+            for (let y = 0; y < filterSize; y++) {
+                for (let x = 0; x < filterSize; x++) {
+                    let index = ((posY + y) * inputSize) + (posX + x);
+                    inputCells[index].classList.add('active-input');
+                }
+            }
+
+            // Highlight the corresponding 1x1 output pixels
+            let outIndex = (posY * outputSize) + posX;
+            
+            updateOutputGrid(outputGrid1, outIndex, 'active-output-1');
+            updateOutputGrid(outputGrid2, outIndex, 'active-output-2');
+            updateOutputGrid(outputGrid3, outIndex, 'active-output-3');
+
+            statusText.innerText = `X: ${posX}, Y: ${posY} (Calculating 3 Filters)`;
+        }
+
+        function updateOutputGrid(grid, index, activeClass) {
+            let cells = grid.children;
+            for (let i = 0; i < cells.length; i++) {
+                cells[i].classList.remove(activeClass);
+            }
+            cells[index].classList.add(activeClass);
+            cells[index].classList.add('computed');
+        }
+
+        // Animation Logic
+        function step() {
+            posX++;
+            if (posX >= outputSize) {
+                posX = 0;
+                posY++;
+                if (posY >= outputSize) {
+                    // Animation complete
+                    posY = 0; 
+                    toggleAnimation(); 
+                    return;
+                }
+            }
+            drawFrame();
+        }
+
+        function toggleAnimation() {
+            if (isPlaying) {
+                clearInterval(intervalId);
+                playBtn.innerText = "Play";
+            } else {
+                intervalId = setInterval(step, 50); // Speed of the sliding window (50ms)
+                playBtn.innerText = "Pause";
+            }
+            isPlaying = !isPlaying;
+        }
+
+        function resetAnimation() {
+            if (isPlaying) toggleAnimation();
+            posX = 0;
+            posY = 0;
+            
+            // Clear computed trails on outputs
+            let allOutputs = [...outputGrid1.children, ...outputGrid2.children, ...outputGrid3.children];
+            allOutputs.forEach(cell => cell.classList.remove('computed'));
+            
+            drawFrame();
+        }
+
+        // Start
+        init();
+    </script>
+</body>
+</html>
